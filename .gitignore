@@ -1,0 +1,68 @@
+# Compilados
+app
+app.exe
+*.out
+*.o
+*.obj
+
+# Debug / build folders
+build/
+bin/
+dist/
+debug/
+release/
+
+# VS Code (carpeta completa pero preservando el .gitignore)
+.vscode/
+!.vscode/tasks.json
+!.vscode/launch.json
+!.vscode/settings.json
+.vscode/*.log
+.vscode/*.tmp
+.vscode/**.code-workspace
+
+# Sistema
+.DS_Store
+Thumbs.db
+*.suo
+*.user
+*.userosscache
+*.sln.docstates
+
+# GDB / debug
+*.dSYM/
+*.stackdump
+gdb.txt
+*.gdb
+
+# CMake (si luego lo usas)
+CMakeFiles/
+CMakeCache.txt
+cmake_install.cmake
+Makefile
+CMakeUserPresets.json
+compile_commands.json
+
+# Logs
+*.log
+logs/
+
+# Editor backups
+*~
+*.swp
+*.swo
+*.bak
+*.backup
+
+# Compiler generated
+*.exe
+*.exe~
+*.dll
+*.so
+*.dylib
+
+# Project specific
+temp/
+test/
+*.tmp
+*.temp
