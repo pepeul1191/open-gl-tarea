@@ -1,8 +1,5 @@
-// OpenGL program: Cube + Pyramid with colored faces, white vertices, gray edges
+// OpenGL program: Cube + Pyramid with colored faces, Sphere with Cubemap Texture
 // Dependencies: GLAD, GLFW, GLM
-// Compile example (Linux):
-//   g++ main.cpp -o demo -lglfw -lGL -ldl -I./include
-// Compile example (Windows/MSVC): link against glfw3.lib, opengl32.lib
 
 #ifndef GLAD_GL_IMPLEMENTATION
     #define GLAD_GL_IMPLEMENTATION
@@ -23,78 +20,83 @@
 #include <iostream>
 #include <vector>
 #include <cmath>
+#include <fstream>
+#include <sstream>
 
 #include "Sphere.h"
 
 // ─── Window ────────────────────────────────────────────────────────────────
-static int   WIN_W = 900, WIN_H = 600;
-static float rotX = 25.0f, rotY = -35.0f;   // camera angles (degrees)
+static int   WIN_W = 1024, WIN_H = 768;
+static float rotX = 25.0f, rotY = -35.0f;
 static bool  mouseDown = false;
 static double lastX, lastY;
 
-// ─── Shader sources ────────────────────────────────────────────────────────
-static const char* VS = R"(
-#version 330 core
-layout(location = 0) in vec3 aPos;
-layout(location = 1) in vec3 aColor;
-uniform mat4 MVP;
-out vec3 vColor;
-void main() {
-    gl_Position = MVP * vec4(aPos, 1.0);
-    vColor = aColor;
+// ─── Función para leer archivos ───────────────────────────────────────────
+static std::string readFile(const std::string& filename) {
+    std::ifstream file(filename);
+    if (!file.is_open()) {
+        std::cerr << "Failed to open file: " << filename << std::endl;
+        return "";
+    }
+    std::stringstream buffer;
+    buffer << file.rdbuf();
+    return buffer.str();
 }
-)";
-
-static const char* FS = R"(
-#version 330 core
-in  vec3 vColor;
-out vec4 fragColor;
-void main() {
-    fragColor = vec4(vColor, 1.0);
-}
-)";
 
 // ─── Shader helpers ────────────────────────────────────────────────────────
 static GLuint compileShader(GLenum type, const char* src) {
     GLuint s = glCreateShader(type);
     glShaderSource(s, 1, &src, nullptr);
     glCompileShader(s);
-    GLint ok; glGetShaderiv(s, GL_COMPILE_STATUS, &ok);
+    GLint ok; 
+    glGetShaderiv(s, GL_COMPILE_STATUS, &ok);
     if (!ok) {
-        char log[512]; glGetShaderInfoLog(s, 512, nullptr, log);
+        char log[512]; 
+        glGetShaderInfoLog(s, 512, nullptr, log);
         std::cerr << "Shader error: " << log << "\n";
     }
     return s;
 }
-static GLuint makeProgram() {
-    GLuint vs = compileShader(GL_VERTEX_SHADER,   VS);
-    GLuint fs = compileShader(GL_FRAGMENT_SHADER, FS);
+
+static GLuint makeProgram(const std::string& vertSrc, const std::string& fragSrc) {
+    GLuint vs = compileShader(GL_VERTEX_SHADER, vertSrc.c_str());
+    GLuint fs = compileShader(GL_FRAGMENT_SHADER, fragSrc.c_str());
     GLuint p  = glCreateProgram();
-    glAttachShader(p, vs); glAttachShader(p, fs);
+    glAttachShader(p, vs); 
+    glAttachShader(p, fs);
     glLinkProgram(p);
-    glDeleteShader(vs); glDeleteShader(fs);
+    
+    GLint ok;
+    glGetProgramiv(p, GL_LINK_STATUS, &ok);
+    if (!ok) {
+        char log[512];
+        glGetProgramInfoLog(p, 512, nullptr, log);
+        std::cerr << "Program link error: " << log << "\n";
+    }
+    
+    glDeleteShader(vs); 
+    glDeleteShader(fs);
     return p;
 }
 
 // ─── Mesh ──────────────────────────────────────────────────────────────────
 struct Mesh {
     GLuint vao, vbo, ebo;
-    GLsizei triCount;   // number of triangle indices
+    GLsizei triCount;
     GLuint  lineVao, lineVbo, lineEbo;
-    GLsizei lineCount;  // number of line indices
+    GLsizei lineCount;
     GLuint  ptVao, ptVbo;
-    GLsizei ptCount;    // number of point vertices
+    GLsizei ptCount;
 };
 
 static Mesh uploadMesh(
-    const std::vector<float>&        verts,   // pos(3)+col(3) interleaved
+    const std::vector<float>&        verts,
     const std::vector<unsigned int>& triIdx,
     const std::vector<unsigned int>& lineIdx,
-    const std::vector<float>&        ptVerts) // white vertices: pos(3)+col(3)
+    const std::vector<float>&        ptVerts)
 {
     Mesh m{};
 
-    // --- triangles ---
     glGenVertexArrays(1, &m.vao);
     glGenBuffers(1, &m.vbo);
     glGenBuffers(1, &m.ebo);
@@ -109,11 +111,10 @@ static Mesh uploadMesh(
     glEnableVertexAttribArray(1);
     m.triCount = (GLsizei)triIdx.size();
 
-    // --- lines (same vbo, different ebo) ---
     glGenVertexArrays(1, &m.lineVao);
     glGenBuffers(1, &m.lineEbo);
     glBindVertexArray(m.lineVao);
-    glBindBuffer(GL_ARRAY_BUFFER, m.vbo);          // reuse same vertex data
+    glBindBuffer(GL_ARRAY_BUFFER, m.vbo);
     glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, m.lineEbo);
     glBufferData(GL_ELEMENT_ARRAY_BUFFER, lineIdx.size()*4, lineIdx.data(), GL_STATIC_DRAW);
     glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, 6*4, (void*)0);
@@ -122,7 +123,6 @@ static Mesh uploadMesh(
     glEnableVertexAttribArray(1);
     m.lineCount = (GLsizei)lineIdx.size();
 
-    // --- points (separate white vertices) ---
     glGenVertexArrays(1, &m.ptVao);
     glGenBuffers(1, &m.ptVbo);
     glBindVertexArray(m.ptVao);
@@ -139,12 +139,10 @@ static Mesh uploadMesh(
 }
 
 static void drawMesh(const Mesh& m) {
-    // filled faces
     glDepthFunc(GL_LESS);
     glBindVertexArray(m.vao);
     glDrawElements(GL_TRIANGLES, m.triCount, GL_UNSIGNED_INT, 0);
 
-    // gray edges on top (slight depth offset so they don't z-fight)
     glEnable(GL_POLYGON_OFFSET_LINE);
     glPolygonOffset(-1.0f, -1.0f);
     glLineWidth(2.0f);
@@ -152,7 +150,6 @@ static void drawMesh(const Mesh& m) {
     glDrawElements(GL_LINES, m.lineCount, GL_UNSIGNED_INT, 0);
     glDisable(GL_POLYGON_OFFSET_LINE);
 
-    // white vertices on top
     glEnable(GL_PROGRAM_POINT_SIZE);
     glDepthFunc(GL_LEQUAL);
     glBindVertexArray(m.ptVao);
@@ -163,44 +160,27 @@ static void drawMesh(const Mesh& m) {
 }
 
 // ─── Geometry builders ─────────────────────────────────────────────────────
-
-// Helper: white point entry
 static void addWhite(std::vector<float>& v, float x, float y, float z) {
     v.insert(v.end(), {x, y, z, 1,1,1});
 }
 
-// ── CUBE ───────────────────────────────────────────────────────────────────
-//
-//  7 ── 6       Face colors:
-//  |    |       +Z front  = red
-//  4 ── 5       -Z back   = green
-//  |    |       +X right  = blue
-//  0 ── 1       -X left   = yellow
-//  7 ── 6       +Y top    = magenta
-//  3 ── 2       -Y bottom = cyan
-//
 static Mesh buildCube() {
-    const float H = 0.4f;  // half-size
-
-    // 8 unique positions
+    const float H = 0.4f;
     float px[8][3] = {
-        {-H,-H,-H}, { H,-H,-H}, { H, H,-H}, {-H, H,-H},  // 0-3 back ring
-        {-H,-H, H}, { H,-H, H}, { H, H, H}, {-H, H, H},  // 4-7 front ring
+        {-H,-H,-H}, { H,-H,-H}, { H, H,-H}, {-H, H,-H},
+        {-H,-H, H}, { H,-H, H}, { H, H, H}, {-H, H, H},
     };
 
-    // face definitions: 4 corner indices + RGB color
     struct Face { int i[4]; float r,g,b; };
     Face faces[6] = {
-        {{4,5,6,7},  1.0f,0.2f,0.2f},  // front  +Z  red
-        {{1,0,3,2},  0.2f,0.8f,0.3f},  // back   -Z  green
-        {{5,1,2,6},  0.3f,0.4f,1.0f},  // right  +X  blue
-        {{0,4,7,3},  1.0f,0.9f,0.2f},  // left   -X  yellow
-        {{7,6,2,3},  0.9f,0.3f,0.9f},  // top    +Y  magenta
-        {{0,1,5,4},  0.2f,0.9f,0.9f},  // bottom -Y  cyan
+        {{4,5,6,7},  1.0f,0.2f,0.2f},
+        {{1,0,3,2},  0.2f,0.8f,0.3f},
+        {{5,1,2,6},  0.3f,0.4f,1.0f},
+        {{0,4,7,3},  1.0f,0.9f,0.2f},
+        {{7,6,2,3},  0.9f,0.3f,0.9f},
+        {{0,1,5,4},  0.2f,0.9f,0.9f},
     };
 
-    // Each face needs 4 unique vertices (different color per face)
-    // So 6 faces × 4 verts = 24 verts total
     std::vector<float>        verts;
     std::vector<unsigned int> triIdx, lineIdx;
 
@@ -213,36 +193,25 @@ static Mesh buildCube() {
                 faces[f].r, faces[f].g, faces[f].b
             });
         }
-        // two triangles per face
         triIdx.insert(triIdx.end(), {base,base+1,base+2, base,base+2,base+3});
-        // four edges per face (gray replaces face color at draw — we override
-        // color by adding gray-colored duplicate vertices for lines)
         lineIdx.insert(lineIdx.end(), {
             base,base+1, base+1,base+2, base+2,base+3, base+3,base
         });
     }
 
-    // Override line vertex colors to gray in verts by duplicating into a
-    // separate gray-tinted copy — simplest: just set gray color in the line VAO
-    // Actually: we reuse the same VBO but the face colors will show on lines too.
-    // To get GRAY lines: we upload a separate verts array with gray color for lines.
     std::vector<float> grayVerts;
     for (size_t i = 0; i < verts.size(); i += 6) {
         grayVerts.insert(grayVerts.end(), {
             verts[i], verts[i+1], verts[i+2],
-            0.55f, 0.55f, 0.55f   // gray
+            0.55f, 0.55f, 0.55f
         });
     }
 
-    // White points at the 8 unique corners
     std::vector<float> ptVerts;
     for (int i = 0; i < 8; i++)
         addWhite(ptVerts, px[i][0], px[i][1], px[i][2]);
 
-    // Upload: for lines we need gray verts → build a mesh manually
     Mesh m{};
-
-    // --- triangles ---
     glGenVertexArrays(1, &m.vao); glGenBuffers(1, &m.vbo); glGenBuffers(1, &m.ebo);
     glBindVertexArray(m.vao);
     glBindBuffer(GL_ARRAY_BUFFER, m.vbo);
@@ -253,7 +222,6 @@ static Mesh buildCube() {
     glVertexAttribPointer(1,3,GL_FLOAT,GL_FALSE,6*4,(void*)(3*4));  glEnableVertexAttribArray(1);
     m.triCount = (GLsizei)triIdx.size();
 
-    // --- lines (gray vbo) ---
     GLuint grayVbo;
     glGenVertexArrays(1, &m.lineVao); glGenBuffers(1, &grayVbo); glGenBuffers(1, &m.lineEbo);
     glBindVertexArray(m.lineVao);
@@ -265,7 +233,6 @@ static Mesh buildCube() {
     glVertexAttribPointer(1,3,GL_FLOAT,GL_FALSE,6*4,(void*)(3*4));  glEnableVertexAttribArray(1);
     m.lineCount = (GLsizei)lineIdx.size();
 
-    // --- white points ---
     glGenVertexArrays(1, &m.ptVao); glGenBuffers(1, &m.ptVbo);
     glBindVertexArray(m.ptVao);
     glBindBuffer(GL_ARRAY_BUFFER, m.ptVbo);
@@ -278,19 +245,6 @@ static Mesh buildCube() {
     return m;
 }
 
-// ── PYRAMID ────────────────────────────────────────────────────────────────
-//
-//  Square base on Y=0, apex at Y=H*2
-//  Base corners: B0(-H,0,-H) B1(H,0,-H) B2(H,0,H) B3(-H,0,H)
-//  Apex: A(0, H*2, 0)
-//
-//  Face colors:
-//  base   = cyan
-//  front  = red      (B3-B2-A)
-//  right  = blue     (B2-B1-A)
-//  back   = green    (B1-B0-A)
-//  left   = yellow   (B0-B3-A)
-//
 static Mesh buildPyramid() {
     const float H = 0.4f;
     float B[4][3] = {
@@ -301,17 +255,15 @@ static Mesh buildPyramid() {
     struct TriFace { float v[3][3]; float r,g,b; };
     std::vector<TriFace> tfaces;
 
-    // Base (2 triangles, split as quad B0-B1-B2-B3)
     tfaces.push_back({ {{B[0][0],B[0][1],B[0][2]},{B[1][0],B[1][1],B[1][2]},{B[2][0],B[2][1],B[2][2]}}, 0.2f,0.9f,0.9f });
     tfaces.push_back({ {{B[0][0],B[0][1],B[0][2]},{B[2][0],B[2][1],B[2][2]},{B[3][0],B[3][1],B[3][2]}}, 0.2f,0.9f,0.9f });
 
-    // Side faces (triangles)
     struct SideFace { int b0,b1; float r,g,b; };
     SideFace sides[4] = {
-        {3,2, 1.0f,0.2f,0.2f},  // front  red
-        {2,1, 0.3f,0.4f,1.0f},  // right  blue
-        {1,0, 0.2f,0.8f,0.3f},  // back   green
-        {0,3, 1.0f,0.9f,0.2f},  // left   yellow
+        {3,2, 1.0f,0.2f,0.2f},
+        {2,1, 0.3f,0.4f,1.0f},
+        {1,0, 0.2f,0.8f,0.3f},
+        {0,3, 1.0f,0.9f,0.2f},
     };
     for (auto& s : sides) {
         tfaces.push_back({
@@ -341,13 +293,11 @@ static Mesh buildPyramid() {
         lineIdx.insert(lineIdx.end(), {base,base+1, base+1,base+2, base+2,base});
     }
 
-    // White points: 4 base corners + apex
     std::vector<float> ptVerts;
     for (int i = 0; i < 4; i++) addWhite(ptVerts, B[i][0], B[i][1], B[i][2]);
     addWhite(ptVerts, A[0], A[1], A[2]);
 
     Mesh m{};
-    // triangles
     glGenVertexArrays(1,&m.vao); glGenBuffers(1,&m.vbo); glGenBuffers(1,&m.ebo);
     glBindVertexArray(m.vao);
     glBindBuffer(GL_ARRAY_BUFFER,m.vbo);
@@ -358,7 +308,6 @@ static Mesh buildPyramid() {
     glVertexAttribPointer(1,3,GL_FLOAT,GL_FALSE,6*4,(void*)(3*4)); glEnableVertexAttribArray(1);
     m.triCount=(GLsizei)triIdx.size();
 
-    // lines
     GLuint gVbo;
     glGenVertexArrays(1,&m.lineVao); glGenBuffers(1,&gVbo); glGenBuffers(1,&m.lineEbo);
     glBindVertexArray(m.lineVao);
@@ -370,7 +319,6 @@ static Mesh buildPyramid() {
     glVertexAttribPointer(1,3,GL_FLOAT,GL_FALSE,6*4,(void*)(3*4)); glEnableVertexAttribArray(1);
     m.lineCount=(GLsizei)lineIdx.size();
 
-    // points
     glGenVertexArrays(1,&m.ptVao); glGenBuffers(1,&m.ptVbo);
     glBindVertexArray(m.ptVao);
     glBindBuffer(GL_ARRAY_BUFFER,m.ptVbo);
@@ -404,7 +352,6 @@ static void cursorPosCB(GLFWwindow*, double x, double y){
     lastX=x; lastY=y;
 }
 static void scrollCB(GLFWwindow*, double, double dy){
-    // reserved for future zoom
     (void)dy;
 }
 
@@ -415,13 +362,13 @@ int main()
     glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR,3);
     glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR,3);
     glfwWindowHint(GLFW_OPENGL_PROFILE,GLFW_OPENGL_CORE_PROFILE);
-    glfwWindowHint(GLFW_SAMPLES,4);  // MSAA
+    glfwWindowHint(GLFW_SAMPLES,4);
 #ifdef __APPLE__
     glfwWindowHint(GLFW_OPENGL_FORWARD_COMPAT,GL_TRUE);
 #endif
 
     GLFWwindow* win = glfwCreateWindow(WIN_W, WIN_H,
-        "Cube & Pyramid & Sphere — drag to rotate", nullptr, nullptr);
+        "Cube, Pyramid & Sphere — Sphere with Cubemap", nullptr, nullptr);
     if(!win){ std::cerr<<"Window creation failed\n"; glfwTerminate(); return -1; }
 
     glfwMakeContextCurrent(win);
@@ -439,18 +386,57 @@ int main()
     glEnable(GL_MULTISAMPLE);
     glPointSize(8.0f);
 
-    GLuint prog = makeProgram();
-    GLint  mvpLoc = glGetUniformLocation(prog, "MVP");
+    // ================================================
+    // CARGAR SHADERS DESDE ARCHIVOS
+    // ================================================
+    std::cout << "\n=== Loading shaders ===" << std::endl;
+    std::string vertSrc = readFile("shaders/light.vert.glsl");
+    std::string fragSrc = readFile("shaders/light.frag.glsl");
+    
+    if (vertSrc.empty() || fragSrc.empty()) {
+        std::cerr << "Failed to load shader files" << std::endl;
+        return -1;
+    }
 
+    GLuint prog = makeProgram(vertSrc, fragSrc);
+    if (!prog) {
+        std::cerr << "Failed to create shader program" << std::endl;
+        return -1;
+    }
+    std::cout << "✓ Shader program created successfully" << std::endl;
+
+    // Obtener ubicaciones de uniformes
+    GLint modelviewLoc = glGetUniformLocation(prog, "modelview");
+    GLint projLoc = glGetUniformLocation(prog, "projection");
+    GLint istexLoc = glGetUniformLocation(prog, "istex");
+    GLint islightLoc = glGetUniformLocation(prog, "islight");
+    GLint colorLoc = glGetUniformLocation(prog, "color");
+    GLint texLoc = glGetUniformLocation(prog, "tex");
+    GLint skyboxLoc = glGetUniformLocation(prog, "skybox");
+    GLint useCubemapLoc = glGetUniformLocation(prog, "useCubemap");
+    
+    // Luces
+    GLint light0dirnLoc = glGetUniformLocation(prog, "light0dirn");
+    GLint light0colorLoc = glGetUniformLocation(prog, "light0color");
+    GLint light1posnLoc = glGetUniformLocation(prog, "light1posn");
+    GLint light1colorLoc = glGetUniformLocation(prog, "light1color");
+    GLint ambientLoc = glGetUniformLocation(prog, "ambient");
+    GLint diffuseLoc = glGetUniformLocation(prog, "diffuse");
+    GLint specularLoc = glGetUniformLocation(prog, "specular");
+    GLint shininessLoc = glGetUniformLocation(prog, "shininess");
+
+    // ================================================
+    // CREAR FIGURAS
+    // ================================================
     Mesh cube    = buildCube();
     Mesh pyramid = buildPyramid();
-    Sphere sphere(0.6f, 32, 32);  // ← Esfera
+    Sphere sphere(0.6f, 32, 32);
 
-    glClearColor(0.12f, 0.12f, 0.15f, 1.0f);
-
-    // Cargar textura
+    // ================================================
+    // CARGAR TEXTURA DE CUBEMAP
+    // ================================================
     std::cout << "\n=== Loading cubemap texture ===" << std::endl;
-    std::string imagePath = "./images/skybo.png";
+    std::string imagePath = "images/skybox.png";
     unsigned int cubemapTexture = TextureLoader::loadEquirectangularCubemap(imagePath);
     
     if (cubemapTexture == 0) {
@@ -461,41 +447,113 @@ int main()
         std::cout << "✓ Cubemap texture created successfully" << std::endl;
     }
 
+    // ================================================
+    // CONFIGURAR LUCES
+    // ================================================
+    glm::vec3 light0dirn = glm::vec3(0.0f, 0.0f, 1.0f);
+    glm::vec4 light0color = glm::vec4(1.0f, 0.8f, 0.6f, 1.0f);
+    glm::vec4 light1posn = glm::vec4(2.0f, 2.0f, 2.0f, 1.0f);
+    glm::vec4 light1color = glm::vec4(0.6f, 0.8f, 1.0f, 1.0f);
+    glm::vec4 ambient = glm::vec4(0.3f, 0.3f, 0.3f, 1.0f);
+    glm::vec4 diffuse = glm::vec4(0.8f, 0.8f, 0.8f, 1.0f);
+    glm::vec4 specular = glm::vec4(0.5f, 0.5f, 0.5f, 1.0f);
+    float shininess = 16.0f;
+
+    // ================================================
+    // MATRIZ DE PROYECCIÓN
+    // ================================================
+    glm::mat4 projection = glm::perspective(glm::radians(45.0f), 
+                                            (float)WIN_W / (float)WIN_H, 
+                                            0.1f, 100.0f);
+
+    glClearColor(0.12f, 0.12f, 0.15f, 1.0f);
+
+    std::cout << "\n=== Controls ===" << std::endl;
+    std::cout << "→ Drag mouse to rotate" << std::endl;
+    std::cout << "→ ESC to exit" << std::endl;
+    std::cout << "================\n" << std::endl;
+
+    // ================================================
+    // LOOP PRINCIPAL
+    // ================================================
     while(!glfwWindowShouldClose(win))
     {
         glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
         glUseProgram(prog);
 
-        float aspect = (float)WIN_W / (float)WIN_H;
-        glm::mat4 proj = glm::perspective(glm::radians(45.0f), aspect, 0.1f, 100.0f);
+        // Matriz de vista
         glm::mat4 view = glm::lookAt(
-            glm::vec3(0,0,3.5f),
-            glm::vec3(0,0,0),
-            glm::vec3(0,1,0));
-        glm::mat4 rot  = glm::rotate(glm::mat4(1), glm::radians(rotX), glm::vec3(1,0,0));
-              rot       = glm::rotate(rot,           glm::radians(rotY), glm::vec3(0,1,0));
+            glm::vec3(0.0f, 1.5f, 4.0f),
+            glm::vec3(0.0f, 0.0f, 0.0f),
+            glm::vec3(0.0f, 1.0f, 0.0f)
+        );
 
-        // ── Pyramid: left ──────────────────────────────────────────────
-        glm::mat4 modelPyr = glm::translate(glm::mat4(1), glm::vec3(-1.2f, -0.4f, 0.0f));  // -1.2 en lugar de -0.8
-        modelPyr = modelPyr * rot;
-        glUniformMatrix4fv(mvpLoc, 1, GL_FALSE, glm::value_ptr(proj * view * modelPyr));
+        glm::mat4 rot = glm::rotate(glm::mat4(1.0f), glm::radians(rotX), glm::vec3(1.0f, 0.0f, 0.0f));
+        rot = glm::rotate(rot, glm::radians(rotY), glm::vec3(0.0f, 1.0f, 0.0f));
+
+        // Uniformes globales
+        glUniformMatrix4fv(projLoc, 1, GL_FALSE, glm::value_ptr(projection));
+        glUniform1i(islightLoc, 1);
+        glUniform1i(texLoc, 0);
+        glUniform1i(skyboxLoc, 1);
+
+        // Luces
+        glUniform3fv(light0dirnLoc, 1, &light0dirn[0]);
+        glUniform4fv(light0colorLoc, 1, &light0color[0]);
+        glUniform4fv(light1posnLoc, 1, &light1posn[0]);
+        glUniform4fv(light1colorLoc, 1, &light1color[0]);
+        glUniform4fv(ambientLoc, 1, &ambient[0]);
+        glUniform4fv(diffuseLoc, 1, &diffuse[0]);
+        glUniform4fv(specularLoc, 1, &specular[0]);
+        glUniform1f(shininessLoc, shininess);
+
+        // Activar cubemap en unidad 1
+        glActiveTexture(GL_TEXTURE1);
+        glBindTexture(GL_TEXTURE_CUBE_MAP, cubemapTexture);
+
+        // ================================================
+        // ── PYRAMID (left, color) ──────────────────────
+        // ================================================
+        glm::mat4 modelPyr = glm::translate(rot, glm::vec3(-1.2f, -0.4f, 0.0f));
+        glm::mat4 modelviewPyr = view * modelPyr;
+        glUniformMatrix4fv(modelviewLoc, 1, GL_FALSE, glm::value_ptr(modelviewPyr));
+        glUniform1i(istexLoc, 0);
+        glUniform1i(useCubemapLoc, 0);  // SIN CUBEMAP
+        glUniform3fv(colorLoc, 1, &glm::vec3(1.0f, 0.2f, 0.2f)[0]); // Rojo
         drawMesh(pyramid);
 
-        // ── Cube: center ──────────────────────────────────────────────
-        glm::mat4 modelCube = glm::translate(glm::mat4(1), glm::vec3(0.0f, 0.0f, 0.0f));
-        modelCube = modelCube * rot;
-        glUniformMatrix4fv(mvpLoc, 1, GL_FALSE, glm::value_ptr(proj * view * modelCube));
+        // ================================================
+        // ── CUBE (center, color) ───────────────────────
+        // ================================================
+        glm::mat4 modelCube = glm::translate(rot, glm::vec3(0.0f, 0.0f, 0.0f));
+        glm::mat4 modelviewCube = view * modelCube;
+        glUniformMatrix4fv(modelviewLoc, 1, GL_FALSE, glm::value_ptr(modelviewCube));
+        glUniform1i(istexLoc, 0);
+        glUniform1i(useCubemapLoc, 0);  // SIN CUBEMAP
+        glUniform3fv(colorLoc, 1, &glm::vec3(0.3f, 0.4f, 1.0f)[0]); // Azul
         drawMesh(cube);
 
-        // ── Sphere: right ──────────────────────────────────────────────
-        glm::mat4 modelSphere = glm::translate(glm::mat4(1), glm::vec3(1.2f, 0.0f, 0.0f));  // 1.2 en lugar de 0.8
-        modelSphere = modelSphere * rot;
-        glUniformMatrix4fv(mvpLoc, 1, GL_FALSE, glm::value_ptr(proj * view * modelSphere));
+        // ================================================
+        // ── SPHERE (right, with CUBEMAP) ───────────────
+        // ================================================
+        glm::mat4 modelSphere = glm::translate(rot, glm::vec3(1.2f, 0.0f, 0.0f));
+        glm::mat4 modelviewSphere = view * modelSphere;
+        glUniformMatrix4fv(modelviewLoc, 1, GL_FALSE, glm::value_ptr(modelviewSphere));
+        glUniform1i(istexLoc, 0);
+        glUniform1i(useCubemapLoc, 1);  // ← SOLO LA ESFERA USA CUBEMAP
+        glUniform3fv(colorLoc, 1, &glm::vec3(1.0f, 1.0f, 1.0f)[0]);
         sphere.draw();
 
         glfwSwapBuffers(win);
         glfwPollEvents();
     }
+
+    // ================================================
+    // LIMPIAR RECURSOS
+    // ================================================
+    sphere.cleanup();
+    glDeleteProgram(prog);
+    glDeleteTextures(1, &cubemapTexture);
 
     glfwTerminate();
     return 0;
